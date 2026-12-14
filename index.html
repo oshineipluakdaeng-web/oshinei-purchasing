@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>ระบบจัดซื้อ PD — OSHINEI ปลวกแดง</title>
 <link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans+Thai:wght@400;500;600;700&display=swap" rel="stylesheet">
 <style>
 :root{--navy:#17324C;--blue:#335779;--gold:#B99B61;--gold-d:#7A6233;--bg:#F3F5F8;--line:#E1E6EC;--line2:#EEF1F4;--muted:#55657A;--red:#9A3412;--red-bg:#FDF3F0;--green:#1F5E3A;--green-bg:#E3F0E8;--amber:#7A5A00;--amber-bg:#FFF4DB;--dn:#1D5C8F}
@@ -88,6 +89,10 @@ table.t{width:100%;border-collapse:separate;border-spacing:0;font-size:14px}
 .modal{background:#fff;border-radius:14px;max-width:720px;width:100%;padding:20px;display:flex;flex-direction:column;gap:14px}
 .toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);background:var(--navy);color:#fff;padding:12px 18px;border-radius:10px;z-index:60;max-width:90vw;white-space:pre-line}
 .toast.err{background:var(--red)}
+.skel-wrap{display:flex;flex-direction:column;gap:10px;padding:6px 0}
+.skel{border-radius:8px;background:linear-gradient(90deg,#E9EDF2 25%,#F4F6F9 37%,#E9EDF2 63%);background-size:400% 100%;animation:sk 1.3s ease infinite}
+@keyframes sk{0%{background-position:100% 50%}100%{background-position:0 50%}}
+@media (prefers-reduced-motion:reduce){.skel{animation:none}}
 .loading{position:fixed;top:0;left:0;right:0;height:3px;background:linear-gradient(90deg,var(--gold),var(--blue));z-index:70;animation:ld 1s linear infinite;background-size:200% 100%}
 @keyframes ld{to{background-position:-200% 0}}
 .empty{padding:28px;text-align:center;color:var(--muted)}
@@ -399,27 +404,75 @@ var loadingN = 0;
 function loading(on) { loadingN += on ? 1 : -1; var el = $('.loading'); if (loadingN > 0 && !el) { el = document.createElement('div'); el.className = 'loading'; document.body.appendChild(el); } if (loadingN <= 0 && el) el.remove(); }
 
 /* ---------- API ---------- */
-function api(action, params) {
+/* ความเร็ว:
+ * 1) คำขอ "อ่าน" ที่เคยเปิด → แสดงจากที่จำไว้ในเครื่องทันที แล้วดึงข้อมูลล่าสุดเบื้องหลัง (ถ้าเปลี่ยนจึงวาดใหม่)
+ * 2) คำขอเดียวกันที่ยังรออยู่ → ใช้ผลร่วมกัน ไม่ยิงซ้ำ
+ * 3) รอเกิน 45 วินาที → แจ้งว่าระบบตอบช้า ไม่ค้างตลอดไป
+ * 4) บันทึกสำเร็จ → ล้างข้อมูลที่จำไว้ (ข้อมูลในชีตเปลี่ยนแล้ว) */
+var WRITE_RE = /\.(save|approve|cancel|confirm|order|sync|now|reset)$/, INFLIGHT = {}, CKEY = 'opd_cache_v1';
+function cacheAll() { try { return JSON.parse(localStorage.getItem(CKEY) || '{}'); } catch (e) { return {}; } }
+function cacheGet(k) { var c = cacheAll()[k]; return c ? c.t : null; }
+function cachePut(k, txt) {
+  if (txt.length > 400000) return;
+  try { var c = cacheAll(); c[k] = { t: txt, at: Date.now() };
+    var ks = Object.keys(c).sort(function (a, b) { return c[b].at - c[a].at; }); ks.slice(40).forEach(function (x) { delete c[x]; });
+    localStorage.setItem(CKEY, JSON.stringify(c)); } catch (e) { try { localStorage.removeItem(CKEY); } catch (x) { } }
+}
+function cacheClear() { try { localStorage.removeItem(CKEY); } catch (e) { } }
+function netCall(payload) {
   return new Promise(function (resolve, reject) {
-    var payload = JSON.stringify({ action: action, params: params || {} });
-    // เปลี่ยนหน้าระหว่างรอข้อมูล → ทิ้งผลของการ "อ่าน" ที่ค้าง (ไม่วาดลงหน้าที่ปิดไปแล้ว)
-    var nav = S.navId || 0, stale = /(\.list$|\.get$|^price\.|^stock\.(dashboard|inspect|item))/.test(action);
-    loading(true);
-    function done(txt) {
-      loading(false);
-      if (stale && nav !== (S.navId || 0)) return;
-      var r; try { r = typeof txt === 'string' ? JSON.parse(txt) : txt; } catch (e) { return reject(new Error('ระบบตอบกลับไม่ถูกต้อง')); }
-      if (r.env) S.env = r.env;
-      if (r.ok) return resolve(r.data);
-      var e = new Error(r.error || 'เกิดข้อผิดพลาด'); e.code = r.code; e.extra = r.extra;
-      reject(e);
-    }
-    function fail(e) { loading(false); reject(new Error('เชื่อมต่อระบบไม่ได้ — ตรวจสอบอินเทอร์เน็ต แล้วลองอีกครั้ง')); }
-    if (window.google && google.script && google.script.run) google.script.run.withSuccessHandler(done).withFailureHandler(fail).api(payload);
-    else if (API_URL) fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: payload }).then(function (r) { return r.text(); }).then(done).catch(fail);
-    else { loading(false); reject(new Error('ยังไม่ได้ตั้งค่า API_URL')); }
+    var to = setTimeout(function () { reject(new Error('ระบบตอบช้าเกินไป — ลองกดอีกครั้ง (อินเทอร์เน็ตอาจช้า)')); }, 45000);
+    var ok = function (t) { clearTimeout(to); resolve(t); }, bad = function () { clearTimeout(to); reject(new Error('เชื่อมต่อระบบไม่ได้ — ตรวจสอบอินเทอร์เน็ต แล้วลองอีกครั้ง')); };
+    if (window.google && google.script && google.script.run) google.script.run.withSuccessHandler(ok).withFailureHandler(bad).api(payload);
+    else if (API_URL && API_URL.indexOf('PASTE_') < 0) fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: payload }).then(function (r) { return r.text(); }).then(ok).catch(bad);
+    else { clearTimeout(to); reject(new Error('ยังไม่ได้ตั้งค่า API_URL')); }
   });
 }
+function parseRes(txt) {
+  var r; try { r = typeof txt === 'string' ? JSON.parse(txt) : txt; } catch (e) { throw new Error('ระบบตอบกลับไม่ถูกต้อง'); }
+  if (r.env) S.env = r.env;
+  if (r.ok) return r.data;
+  var e = new Error(r.error || 'เกิดข้อผิดพลาด'); e.code = r.code; e.extra = r.extra; throw e;
+}
+// วาดหน้าใหม่ด้วยข้อมูลล่าสุด เฉพาะหน้าที่ดูอย่างเดียว และผู้ใช้ไม่ได้กำลังพิมพ์/เปิดหน้าต่างอยู่
+function softRefresh(nav) {
+  if (nav !== (S.navId || 0) || document.querySelector('.modal-bg')) return;
+  var a = document.activeElement; if (a && /^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) && $('#main').contains(a)) return;
+  var page = (location.hash || '').replace(/^#\/?/, '').split(/[/?]/)[0] || 'dashboard';
+  if (!/^(dashboard|history|suppliers|issues|pr)$/.test(page)) return;
+  S.keepY = window.scrollY; route();
+}
+function api(action, params) {
+  var payload = JSON.stringify({ action: action, params: params || {} });
+  var write = WRITE_RE.test(action), nav = S.navId || 0;
+  // เปลี่ยนหน้าระหว่างรอข้อมูล → ทิ้งผลของการ "อ่าน" ที่ค้าง (ไม่วาดลงหน้าที่ปิดไปแล้ว)
+  var stale = /(\.list$|\.get$|^price\.|^stock\.(dashboard|inspect|item))/.test(action);
+  if (write) {
+    loading(true);
+    return netCall(payload).then(function (t) { loading(false); var d = parseRes(t); cacheClear(); return d; }, function (e) { loading(false); throw e; });
+  }
+  var cached = cacheGet(payload);
+  var net = INFLIGHT[payload] || (INFLIGHT[payload] = netCall(payload).then(function (t) { delete INFLIGHT[payload]; return t; }, function (e) { delete INFLIGHT[payload]; throw e; }));
+  if (cached) {
+    var first; try { first = parseRes(cached); } catch (e) { cached = null; }
+    if (cached) {
+      net.then(function (t) { if (t === cached) return; try { parseRes(t); } catch (e) { return; } cachePut(payload, t); softRefresh(nav); }).catch(function () { });
+      return Promise.resolve(first);
+    }
+  }
+  loading(true);
+  return new Promise(function (resolve, reject) {
+    net.then(function (t) {
+      loading(false);
+      if (stale && nav !== (S.navId || 0)) return;
+      var d; try { d = parseRes(t); } catch (e) { return reject(e); }
+      cachePut(payload, t); resolve(d);
+    }, function (e) { loading(false); if (stale && nav !== (S.navId || 0)) return; reject(e); });
+  });
+}
+// โครงหน้าระหว่างรอข้อมูล (skeleton)
+function skel(n, h) { var o = '<div class="skel-wrap">'; for (var i = 0; i < (n || 4); i++) o += '<div class="skel" style="height:' + (h || 44) + 'px;width:' + (100 - (i % 3) * 12) + '%"></div>'; return o + '</div>'; }
+function skelDash() { return '<div class="grid g3">' + [0, 1, 2].map(function () { return '<div class="card"><div class="skel" style="height:14px;width:40%"></div><div class="skel" style="height:34px;width:70%"></div><div class="skel" style="height:12px;width:55%"></div></div>'; }).join('') + '</div><div class="card" style="margin-top:12px"><div class="skel" style="height:180px"></div></div>'; }
 function busy(btn, p) { if (btn) { btn.disabled = true; btn.dataset.t = btn.innerHTML; btn.innerHTML = 'กำลังบันทึก…'; } return p.then(function (x) { if (btn) { btn.disabled = false; btn.innerHTML = btn.dataset.t; } return x; }, function (e) { if (btn) { btn.disabled = false; btn.innerHTML = btn.dataset.t; } throw e; }); }
 function showErr(e) { toast(e && e.message ? e.message : String(e), true); }
 function store(k, v) { try { if (v === null) localStorage.removeItem(k); else localStorage.setItem(k, v); } catch (e) { } }
@@ -490,8 +543,8 @@ function route() {
   var page = path[0] || (can('view_dash') ? 'dashboard' : 'history');
   $$('#side a[data-h]').forEach(function (a) { a.classList.toggle('on', a.dataset.h === page || (page === 'pr' && a.dataset.h === 'history')); });
   S.navId = (S.navId || 0) + 1;
-  var main = $('#main'); main.innerHTML = '';
-  window.scrollTo(0, 0);
+  var main = $('#main'); main.innerHTML = '<div class="skel" style="height:34px;width:260px;margin-bottom:18px"></div>' + skel(5, 52);
+  if (S.keepY == null) window.scrollTo(0, 0); else { var ky = S.keepY; S.keepY = null; setTimeout(function () { window.scrollTo(0, ky); }, 30); }
   var fn = { dashboard: pgDashboard, create: pgCreate, pr: pgPR, history: pgHistory, suppliers: pgSuppliers, issues: pgIssues, settings: pgSettings }[page];
   if (!fn) { main.innerHTML = '<div class="empty">ไม่พบหน้า</div>'; return; }
   fn(main, path.slice(1), q);
@@ -882,7 +935,7 @@ function pgHistory(main, path, q) {
   el.innerHTML = '<section class="card"><div class="grid g4"><label class="f" style="grid-column:span 2">ค้นหา<input class="in" id="hQ" value="' + esc(HQ.q) + '" placeholder="ชื่อสินค้า / เลขที่ใบซื้อ / Supplier"></label><label class="f">ตั้งแต่<input type="date" class="in" id="hFrom" value="' + esc(HQ.from) + '"></label><label class="f">ถึง<input type="date" class="in" id="hTo" value="' + esc(HQ.to) + '"></label>' +
     '<label class="f">หมวดหมู่<select class="in" id="hCat">' + opts(S.settings.CATEGORY, HQ.category_id, 'ทุกหมวดหมู่') + '</select></label><label class="f">แผนก<select class="in" id="hDep">' + opts(S.settings.DEPARTMENT, HQ.department_id, 'ทุกแผนก') + '</select></label><label class="f">Supplier<select class="in" id="hSup">' + opts(S.suppliers, HQ.supplier_id, 'ทุก Supplier') + '</select></label>' +
     '<label class="f">สถานะ<select class="in" id="hSt">' + opts(stOpts, HQ.status) + '</select></label></div>' +
-    '<div class="row between"><div class="small muted" id="hCount"></div><div class="row" id="hActs"></div></div><div id="hTable"><div class="empty">กำลังโหลด…</div></div><div class="xs muted">วันที่ = วันที่ซื้อจริง (ใบที่ซื้อเรียบร้อย) หรือวันที่ใบซื้อ · กดแถวเพื่อเปิดใบซื้อ</div></section>';
+    '<div class="row between"><div class="small muted" id="hCount"></div><div class="row" id="hActs"></div></div><div id="hTable">' + skel(6) + '</div><div class="xs muted">วันที่ = วันที่ซื้อจริง (ใบที่ซื้อเรียบร้อย) หรือวันที่ใบซื้อ · กดแถวเพื่อเปิดใบซื้อ</div></section>';
   var t = null;
   [['hQ', 'q'], ['hFrom', 'from'], ['hTo', 'to'], ['hCat', 'category_id'], ['hDep', 'department_id'], ['hSup', 'supplier_id'], ['hSt', 'status']].forEach(function (x) {
     var inp = $('#' + x[0]); inp[inp.tagName === 'INPUT' && inp.type !== 'date' ? 'oninput' : 'onchange'] = function () { HQ[x[1]] = inp.value; if (x[0] === 'hFrom' || x[0] === 'hTo') { HQ.preset = ''; $$('[data-hp]').forEach(function (c) { c.classList.remove('on'); }); } clearTimeout(t); t = setTimeout(loadHist, 300); };
@@ -1008,7 +1061,7 @@ var IQ = { view: 'open' };
 function pgIssues(main, path, q) {
   if (q.view) IQ.view = q.view;
   var views = { open: 'ยังไม่จบ', overdue: 'เกินกำหนด', claims_overdue: 'เคลมเกินกำหนด', done: 'เสร็จแล้ว', all: 'ทั้งหมด' };
-  main.innerHTML = '<div class="row between"><h1>ติดตามปัญหา</h1><div class="row">' + Object.keys(views).map(function (v) { return '<button class="chip' + (IQ.view === v ? ' on' : '') + '" data-iv="' + v + '">' + views[v] + '</button>'; }).join('') + (can('issue_edit') ? '<button class="btn pri" id="iNew">+ บันทึกปัญหาใหม่</button>' : '') + '</div></div><section class="card" id="iList"><div class="empty">กำลังโหลด…</div></section>';
+  main.innerHTML = '<div class="row between"><h1>ติดตามปัญหา</h1><div class="row">' + Object.keys(views).map(function (v) { return '<button class="chip' + (IQ.view === v ? ' on' : '') + '" data-iv="' + v + '">' + views[v] + '</button>'; }).join('') + (can('issue_edit') ? '<button class="btn pri" id="iNew">+ บันทึกปัญหาใหม่</button>' : '') + '</div></div><section class="card" id="iList">' + skel(4) + '</section>';
   $$('[data-iv]', main).forEach(function (b) { b.onclick = function () { IQ.view = b.dataset.iv; pgIssues(main, [], {}); }; });
   if ($('#iNew')) $('#iNew').onclick = function () { issueForm(null); };
   api('issue.list', { view: IQ.view === 'all' ? '' : IQ.view }).then(function (d) {
@@ -1157,7 +1210,7 @@ function histFilterBar(el) {
   el.innerHTML = '<section class="card"><div class="grid g4"><label class="f" style="grid-column:span 2">ค้นหา<input class="in" id="hQ" value="' + esc(HQ.q) + '" placeholder="' + (food ? 'วัตถุดิบ / รหัส / เลขที่ใบสั่ง / Supplier' : 'รายการ / เลขที่ / Supplier') + '"></label><label class="f">ตั้งแต่<input type="date" class="in" id="hFrom" value="' + esc(HQ.from) + '"></label><label class="f">ถึง<input type="date" class="in" id="hTo" value="' + esc(HQ.to) + '"></label>' +
     (food ? '<label class="f">ประเภท<select class="in" id="hKind">' + opts([{ code: '', name: 'รับเข้า (ซื้อจริง)' }], '') + '</select></label><label class="f">Supplier<input class="in" id="hFSup" list="hFSupL" value="' + esc(HQ.supplier) + '" placeholder="ทุก Supplier"><datalist id="hFSupL"></datalist></label><label class="f">หมวดหมู่<input class="in" id="hFCat" list="hFCatL" value="' + esc(HQ.category) + '" placeholder="ทุกหมวด"><datalist id="hFCatL"></datalist></label>' : '') +
     '<label class="f">แสดงผล<select class="in" id="hGrp">' + opts([{ code: '', name: 'รายการ' }, { code: 'day', name: 'สรุปรายวัน' }, { code: 'week', name: 'สรุปรายสัปดาห์' }, { code: 'month', name: 'สรุปรายเดือน' }], HQ.group) + '</select></label></div>' +
-    '<div class="row between"><div class="small muted" id="hCount"></div><div class="row" id="hActs"></div></div><div id="hTable"><div class="empty">กำลังโหลด…</div></div><div class="xs muted">' + (food ? 'กดแถวเพื่อดูรายละเอียดใบสั่งซื้อ' : 'กดแถวเพื่อดูรายละเอียดใบซื้อ/ใบสั่งซื้อ · ยอดซื้อจริงไม่รวมยอดสั่งซื้อ') + ' · ยอดเป็นก่อน VAT</div></section>';
+    '<div class="row between"><div class="small muted" id="hCount"></div><div class="row" id="hActs"></div></div><div id="hTable">' + skel(6) + '</div><div class="xs muted">' + (food ? 'กดแถวเพื่อดูรายละเอียดใบสั่งซื้อ' : 'กดแถวเพื่อดูรายละเอียดใบซื้อ/ใบสั่งซื้อ · ยอดซื้อจริงไม่รวมยอดสั่งซื้อ') + ' · ยอดเป็นก่อน VAT</div></section>';
   var t = null;
   [['hQ', 'q'], ['hFrom', 'from'], ['hTo', 'to'], ['hKind', 'kind'], ['hFSup', 'supplier'], ['hFCat', 'category'], ['hGrp', 'group']].forEach(function (x) {
     var inp = $('#' + x[0]); if (!inp) return;
@@ -1262,7 +1315,7 @@ function pgDashboard(main) {
     '<div class="fbar"><div class="row" style="gap:8px">' + ['day:วันนี้', 'week:สัปดาห์นี้', 'month:เดือนนี้', 'year:ปีนี้'].map(function (x) { var p = x.split(':'); return '<button class="chip' + (DQ.preset === p[0] ? ' on' : '') + '" data-pre="' + p[0] + '">' + p[1] + '</button>'; }).join('') + '</div>' +
     '<div class="row" style="gap:8px;align-items:center"><input type="date" class="in" id="dFrom" value="' + DQ.from + '" aria-label="ตั้งแต่"><span class="muted">–</span><input type="date" class="in" id="dTo" value="' + DQ.to + '" aria-label="ถึง"></div>' +
     (DQ.tab === 'non' ? '<details class="fadv"' + (adv ? ' open' : '') + '><summary>ตัวกรองเพิ่มเติม' + (adv ? ' (ใช้อยู่)' : '') + '</summary><div class="grid g3"><label class="f">หมวดหมู่<select class="in" id="dCat">' + opts(S.settings.CATEGORY, DQ.category_id, 'ทั้งหมด') + '</select></label><label class="f">Supplier<select class="in" id="dSup">' + opts(S.suppliers, DQ.supplier_id, 'ทั้งหมด') + '</select></label><label class="f">แผนก<select class="in" id="dDep">' + opts(S.settings.DEPARTMENT, DQ.department_id, 'ทั้งหมด') + '</select></label></div></details>' : '') + '</div>' +
-    '<div class="dash" id="dTab"><div class="empty">กำลังโหลด…</div></div>';
+    '<div class="dash" id="dTab">' + skelDash() + '</div>';
   $$('[data-dt]', main).forEach(function (b) { b.onclick = function () { DQ.tab = b.dataset.dt; pgDashboard(main); }; });
   $$('[data-pre]', main).forEach(function (b) { b.onclick = function () { var r = presetRange(b.dataset.pre); DQ.from = r.from; DQ.to = r.to; DQ.preset = b.dataset.pre; DQ.gran = { day: 'day', week: 'day', month: 'month', year: 'month' }[b.dataset.pre]; pgDashboard(main); }; });
   ['dFrom', 'dTo', 'dCat', 'dSup', 'dDep'].forEach(function (id) { var x = $('#' + id); if (x) x.onchange = function () { DQ.from = $('#dFrom').value || DQ.from; DQ.to = $('#dTo').value || DQ.to; if ($('#dCat')) { DQ.category_id = $('#dCat').value; DQ.supplier_id = $('#dSup').value; DQ.department_id = $('#dDep').value; } DQ.preset = ''; pgDashboard(main); }; });
