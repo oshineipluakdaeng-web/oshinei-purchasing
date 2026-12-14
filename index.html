@@ -365,7 +365,7 @@ if (typeof module !== 'undefined' && module.exports) {
 /* ================== ตั้งค่าการเชื่อมต่อ ==================
    ถ้าเปิดผ่าน Apps Script Web App ไม่ต้องตั้งค่าอะไร
    ถ้าโฮสต์ไฟล์นี้ที่อื่น (เช่น GitHub Pages) ใส่ URL ของ Web App ที่ลงท้าย /exec ด้านล่าง */
-var API_URL = window.PURCHASING_API_URL || '';
+var API_URL = window.PURCHASING_API_URL || 'https://script.google.com/macros/s/AKfycbxMBRcmgbPt81b50pelBebN4oCP93ZoVke4m43dmtH2b6WrhKcXKSQnKNg-MfkAGdxmeA/exec'; // ← วางลิงก์ Web App ของระบบจัดซื้อ PD (ลงท้าย /exec)
 </script>
 <script>
 (function(){
@@ -413,7 +413,7 @@ function api(action, params) {
     }
     function fail(e) { loading(false); reject(new Error('เชื่อมต่อระบบไม่ได้ — ตรวจสอบอินเทอร์เน็ต แล้วลองอีกครั้ง')); }
     if (window.google && google.script && google.script.run) google.script.run.withSuccessHandler(done).withFailureHandler(fail).api(payload);
-    else if (API_URL) fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: payload }).then(function (r) { return r.text(); }).then(done).catch(fail);
+    else if (API_URL && API_URL.indexOf('PASTE_') < 0) fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: payload }).then(function (r) { return r.text(); }).then(done).catch(fail);
     else { loading(false); reject(new Error('ยังไม่ได้ตั้งค่า API_URL')); }
   });
 }
