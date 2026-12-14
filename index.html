@@ -365,7 +365,7 @@ if (typeof module !== 'undefined' && module.exports) {
 /* ================== ตั้งค่าการเชื่อมต่อ ==================
    ถ้าเปิดผ่าน Apps Script Web App ไม่ต้องตั้งค่าอะไร
    ถ้าโฮสต์ไฟล์นี้ที่อื่น (เช่น GitHub Pages) ใส่ URL ของ Web App ที่ลงท้าย /exec ด้านล่าง */
-var API_URL = window.PURCHASING_API_URL || 'https://script.google.com/macros/s/AKfycbxMBRcmgbPt81b50pelBebN4oCP93ZoVke4m43dmtH2b6WrhKcXKSQnKNg-MfkAGdxmeA/exec'; // ← วางลิงก์ Web App ของระบบจัดซื้อ PD (ลงท้าย /exec)
+var API_URL = window.PURCHASING_API_URL || 'https://script.google.com/macros/s/AKfycbxMBRcmgbPt81b50pelBebN4oCP93ZoVke4m43dmtH2b6WrhKcXKSQnKNg-MfkAGdxmeA/exec';
 </script>
 <script>
 (function(){
@@ -402,9 +402,12 @@ function loading(on) { loadingN += on ? 1 : -1; var el = $('.loading'); if (load
 function api(action, params) {
   return new Promise(function (resolve, reject) {
     var payload = JSON.stringify({ action: action, params: params || {} });
+    // เปลี่ยนหน้าระหว่างรอข้อมูล → ทิ้งผลของการ "อ่าน" ที่ค้าง (ไม่วาดลงหน้าที่ปิดไปแล้ว)
+    var nav = S.navId || 0, stale = /(\.list$|\.get$|^price\.|^stock\.(dashboard|inspect|item))/.test(action);
     loading(true);
     function done(txt) {
       loading(false);
+      if (stale && nav !== (S.navId || 0)) return;
       var r; try { r = typeof txt === 'string' ? JSON.parse(txt) : txt; } catch (e) { return reject(new Error('ระบบตอบกลับไม่ถูกต้อง')); }
       if (r.env) S.env = r.env;
       if (r.ok) return resolve(r.data);
@@ -413,7 +416,7 @@ function api(action, params) {
     }
     function fail(e) { loading(false); reject(new Error('เชื่อมต่อระบบไม่ได้ — ตรวจสอบอินเทอร์เน็ต แล้วลองอีกครั้ง')); }
     if (window.google && google.script && google.script.run) google.script.run.withSuccessHandler(done).withFailureHandler(fail).api(payload);
-    else if (API_URL && API_URL.indexOf('PASTE_') < 0) fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: payload }).then(function (r) { return r.text(); }).then(done).catch(fail);
+    else if (API_URL) fetch(API_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: payload }).then(function (r) { return r.text(); }).then(done).catch(fail);
     else { loading(false); reject(new Error('ยังไม่ได้ตั้งค่า API_URL')); }
   });
 }
@@ -486,6 +489,7 @@ function route() {
   (parts[1] || '').split('&').forEach(function (kv) { if (!kv) return; var p = kv.split('='); q[decodeURIComponent(p[0])] = decodeURIComponent(p[1] || ''); });
   var page = path[0] || (can('view_dash') ? 'dashboard' : 'history');
   $$('#side a[data-h]').forEach(function (a) { a.classList.toggle('on', a.dataset.h === page || (page === 'pr' && a.dataset.h === 'history')); });
+  S.navId = (S.navId || 0) + 1;
   var main = $('#main'); main.innerHTML = '';
   window.scrollTo(0, 0);
   var fn = { dashboard: pgDashboard, create: pgCreate, pr: pgPR, history: pgHistory, suppliers: pgSuppliers, issues: pgIssues, settings: pgSettings }[page];
@@ -1151,7 +1155,7 @@ function periodLabel(k, g) { return g === 'month' ? thMonth(k) : g === 'week' ? 
 function histFilterBar(el) {
   var food = HQ.type === 'food';
   el.innerHTML = '<section class="card"><div class="grid g4"><label class="f" style="grid-column:span 2">ค้นหา<input class="in" id="hQ" value="' + esc(HQ.q) + '" placeholder="' + (food ? 'วัตถุดิบ / รหัส / เลขที่ใบสั่ง / Supplier' : 'รายการ / เลขที่ / Supplier') + '"></label><label class="f">ตั้งแต่<input type="date" class="in" id="hFrom" value="' + esc(HQ.from) + '"></label><label class="f">ถึง<input type="date" class="in" id="hTo" value="' + esc(HQ.to) + '"></label>' +
-    (food ? '<label class="f">ประเภท<select class="in" id="hKind">' + opts([{ code: '', name: 'สั่งซื้อและรับเข้า' }, { code: KIND_O, name: 'สั่งซื้อ (ใบสั่งซื้อ)' }, { code: KIND_R, name: 'รับเข้า (ซื้อจริง)' }], HQ.kind) + '</select></label><label class="f">Supplier<input class="in" id="hFSup" list="hFSupL" value="' + esc(HQ.supplier) + '" placeholder="ทุก Supplier"><datalist id="hFSupL"></datalist></label><label class="f">หมวดหมู่<input class="in" id="hFCat" list="hFCatL" value="' + esc(HQ.category) + '" placeholder="ทุกหมวด"><datalist id="hFCatL"></datalist></label>' : '') +
+    (food ? '<label class="f">ประเภท<select class="in" id="hKind">' + opts([{ code: '', name: 'รับเข้า (ซื้อจริง)' }], '') + '</select></label><label class="f">Supplier<input class="in" id="hFSup" list="hFSupL" value="' + esc(HQ.supplier) + '" placeholder="ทุก Supplier"><datalist id="hFSupL"></datalist></label><label class="f">หมวดหมู่<input class="in" id="hFCat" list="hFCatL" value="' + esc(HQ.category) + '" placeholder="ทุกหมวด"><datalist id="hFCatL"></datalist></label>' : '') +
     '<label class="f">แสดงผล<select class="in" id="hGrp">' + opts([{ code: '', name: 'รายการ' }, { code: 'day', name: 'สรุปรายวัน' }, { code: 'week', name: 'สรุปรายสัปดาห์' }, { code: 'month', name: 'สรุปรายเดือน' }], HQ.group) + '</select></label></div>' +
     '<div class="row between"><div class="small muted" id="hCount"></div><div class="row" id="hActs"></div></div><div id="hTable"><div class="empty">กำลังโหลด…</div></div><div class="xs muted">' + (food ? 'กดแถวเพื่อดูรายละเอียดใบสั่งซื้อ' : 'กดแถวเพื่อดูรายละเอียดใบซื้อ/ใบสั่งซื้อ · ยอดซื้อจริงไม่รวมยอดสั่งซื้อ') + ' · ยอดเป็นก่อน VAT</div></section>';
   var t = null;
@@ -1334,7 +1338,7 @@ function budgetMini(b) {
 function tabAll(el, d, fd) {
   var k = d.kpi, ok = fd.available, f = ok ? fd.kpi : null, fo = d.follow;
   var food = ok ? f.recv_pre : 0, non = k.pre_vat, total = r2(food + non), share = ok && total > 0 ? Math.round(food / total * 100) : 0;
-  var aw = ok ? f.awaiting : null, openTot = r2((aw ? aw.pre : 0) + (fo.open_orders_pre || 0));
+  var openTot = r2(fo.open_orders_pre || 0);
   var html = heroHtml({
     title: 'ยอดซื้อจริงรวม',
     value: ok ? '<span class="cur">฿</span>' + m2(total) : '<span class="muted">—</span>',
@@ -1342,8 +1346,7 @@ function tabAll(el, d, fd) {
     bar: ok && total > 0 ? [['c-food', share], ['c-non', 100 - share]] : null,
     rows: [hxRow('c-food', 'วัตถุดิบอาหาร', 'stock', ok ? '฿' + m2(food) : '<span class="muted">ไม่มีข้อมูล</span>', ok ? share : null, '', ''), hxRow('c-non', 'ของใช้และค่าใช้จ่ายอื่น ๆ', 'pur', '฿' + m2(non), ok ? 100 - share : null, '', '')],
     after: ok ? '' : stockBanner(fd.state, true),
-    side: '<div class="hx-eyebrow">ยอดสั่งซื้อที่ยังไม่ปิดรายการ <span>ยังไม่นับเป็นยอดซื้อ</span></div><div class="hx-num2">฿' + m2(openTot) + '</div>' +
-      hxMini('วัตถุดิบรอรับเข้า', ok ? aw.po_count + ' ใบสั่ง · ' + aw.days + ' วันล่าสุด' : 'ไม่มีข้อมูล', ok ? '฿' + m2(aw.pre) : '—', 'history?' + qs({ type: 'food', kind: KIND_O, from: addDays(today(), -((aw && aw.days || 14) - 1)), to: today() })) +
+    side: '<div class="hx-eyebrow">ของใช้ฯ ที่ยังไม่ปิดรายการ <span>ยังไม่นับเป็นยอดซื้อ</span></div><div class="hx-num2">฿' + m2(openTot) + '</div>' +
       hxMini('ของใช้ฯ รอยืนยันยอด', fo.open_orders + ' ใบซื้อ', '฿' + m2(fo.open_orders_pre || 0), 'history?view=prs&status=open')
   });
   // ทำให้แถว breakdown กดไปแท็บที่เกี่ยวข้อง
@@ -1369,8 +1372,6 @@ function tabFood(el, d, fd) {
     title: 'ยอดซื้อจริง วัตถุดิบอาหาร', value: '<span class="cur">฿</span>' + m2(k.recv_pre), delta: deltaHtml(k.recv_pre, k.prev_same.recv_pre),
     after: '<div class="hx-sub">' + k.recv_lines + ' รายการรับเข้า · ' + stockStamp(fd.state) + '</div>' + (k.recv_est_price ? '<div class="banner warn-b">' + k.recv_est_price + ' รายการรับเข้าไม่มีราคาจริง ใช้ราคาใบสั่งซื้อแทน</div>' : '') + stockBanner(fd.state, true),
     side: '<div class="hx-eyebrow">ข้อมูลรอง</div>' +
-      hxMini('รอรับเข้า', aw.po_count + ' ใบสั่ง · ' + aw.lines + ' รายการ · ' + aw.days + ' วันล่าสุด', '฿' + m2(aw.pre), 'history?' + qs({ type: 'food', kind: KIND_O, from: addDays(today(), -(aw.days - 1)), to: today() })) +
-      hxMini('ใบสั่งซื้อในช่วงนี้', k.po_count + ' ใบสั่ง', '฿' + m2(k.order_pre), 'history?' + qs({ type: 'food', kind: KIND_O, from: DQ.from, to: DQ.to })) +
       (fd.usage ? hxMini('เบิกใช้ในช่วงนี้', fd.usage.tk_count + ' ใบเบิก', '฿' + m2(fd.usage.pre), 'dashboard?tab=food') : '') +
       (fd.waste ? hxMini('สูญเสีย', fd.waste.n + ' ครั้ง', (Math.round(fd.waste.g / 10) / 100) + ' กก.', 'dashboard?tab=food') : '')
   });
@@ -1507,8 +1508,8 @@ function drawMixed(rows, sd) {
   if (!$('#hTable') || !$('#hCount')) return;
   var food = HQ.type === 'food', t = mixedTotals(rows), na = !sd.available;
   var stat = function (label, v) { return '<span class="hstat"><small>' + label + '</small><b>' + v + '</b></span>'; };
-  $('#hCount').innerHTML = '<div class="hstats">' + (food ? stat('ซื้อจริง (รับเข้า)', na ? '—' : '฿' + fmt2(t.recv)) + stat('ใบสั่งซื้อ', na ? '—' : '฿' + fmt2(t.order)) :
-    stat('ซื้อจริงรวม', na ? '—' : '฿' + fmt2(t.actual)) + stat('วัตถุดิบ (รับเข้า)', na ? '—' : '฿' + fmt2(t.recv)) + stat('ของใช้ฯ', '฿' + fmt2(t.pur)) + stat('ใบสั่งซื้อวัตถุดิบ', na ? '—' : '฿' + fmt2(t.order))) + '</div>' + (sd.available ? stockStamp(sd.state) : stockBanner(sd.state));
+  $('#hCount').innerHTML = '<div class="hstats">' + (food ? stat('ซื้อจริง (รับเข้า)', na ? '—' : '฿' + fmt2(t.recv)) + (t.order ? stat('ใบสั่งซื้อ', '฿' + fmt2(t.order)) : '') :
+    stat('ซื้อจริงรวม', na ? '—' : '฿' + fmt2(t.actual)) + stat('วัตถุดิบ (รับเข้า)', na ? '—' : '฿' + fmt2(t.recv)) + stat('ของใช้ฯ', '฿' + fmt2(t.pur)) + (t.order ? stat('ใบสั่งซื้อวัตถุดิบ', '฿' + fmt2(t.order)) : '')) + '</div>' + (sd.available ? stockStamp(sd.state) : stockBanner(sd.state));
   $('#hActs').innerHTML = '<button class="btn sm ghost-gold" id="hXls">Export Excel</button>';
   if (HQ.group) {
     var m = {};
